@@ -80,7 +80,7 @@ def main():
             else:
                 from src.api.analytics_api import app
 
-            logger.info("Starting dashboard at http://%s:%s", config.web.host, config.web.port)
+            logger.info("Open the dashboard at http://localhost:%s/", config.web.port)
             uvicorn.run(
                 app,
                 host=config.web.host,
