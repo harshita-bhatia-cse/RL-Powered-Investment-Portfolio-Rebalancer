@@ -34,6 +34,7 @@ from src.api.backtest_schemas import (
     HistoricalComparisonResponse,
 )
 from src.api.account_api import router as account_router
+from src.api.india_market_api import router as india_market_router
 from src.api.phase8_research_api import router as phase8_research_router
 from src.backtest.historical_service import (
     HistoricalBacktestService,
@@ -47,6 +48,7 @@ app = FastAPI(title="Portfolio Analytics API", version="1.0.0")
 app.state.account_database_ready = False
 app.state.account_database_error = None
 app.include_router(account_router)
+app.include_router(india_market_router)
 app.include_router(phase8_research_router)
 
 

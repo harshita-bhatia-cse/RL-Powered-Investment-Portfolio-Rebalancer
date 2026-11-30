@@ -21,7 +21,10 @@ function showView(view) {
   history.replaceState(null, '', `#${view}`);
 }
 
-$$('#navigation button').forEach((button) => button.addEventListener('click', () => showView(button.dataset.view)));
+$$('#navigation button').forEach((button) => button.addEventListener('click', () => {
+  showView(button.dataset.view);
+  if (button.dataset.view === 'india') loadIndiaData();
+}));
 showView(location.hash.slice(1) || 'overview');
 
 $$('[data-tabs] button').forEach((button) => button.addEventListener('click', () => {
@@ -210,6 +213,224 @@ function drawChart(containerSelector, values) {
   svg.addEventListener('mouseleave', () => { guide.setAttribute('opacity', '0'); tooltip.hidden = true; });
 }
 
+const indiaCurrency = (value) => Number.isFinite(Number(value))
+  ? Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
+  : '--';
+let indiaSymbols = [];
+
+function indiaMessage(selector, message, error = false) {
+  const element = $(selector);
+  element.className = error ? 'form-message error' : 'form-message';
+  element.textContent = message;
+}
+
+function renderIndiaStatus(status) {
+  const validation = status.validation || {};
+  const provenance = status.provenance || {};
+  const quality = validation.quality || {};
+  const entries = [
+    ['Data source', provenance.provider || 'Not recorded'],
+    ['Source detail', provenance.source || 'Not recorded'],
+    ['Rows validated', status.row_count],
+    ['Observed date range', `${status.date_range.start_date} to ${status.date_range.end_date}`],
+    ['Last recorded retrieval', provenance.retrieval_timestamp || 'Not recorded'],
+    ['Price adjustment', provenance.adjustment_methodology || 'Not recorded'],
+    ['Permission status', provenance.license_permission_status || 'unverified'],
+    ['CSV validation', validation.valid ? 'Passed' : 'Failed'],
+    ['Training ready', status.training_ready ? 'Yes' : 'No'],
+    ['Data quality', quality ? `Completeness ${quality.completeness}% | accuracy ${quality.accuracy}% | duplicates ${validation.duplicate_rows}` : 'No quality report'],
+    ['Validation issues', (validation.issues || []).join('; ') || 'None'],
+  ];
+  $('#india-data-status').innerHTML = entries.map(([label, value]) => `<div class="result-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('');
+  $('#india-backtest-status').textContent = status.training_ready
+    ? 'Dataset readiness checks pass, but an India backtest evaluator is not currently exposed. No saved synthetic PPO model is used for India.'
+    : 'India environment backtesting is unavailable until the dataset passes its readiness requirements. No synthetic PPO model is used for India.';
+}
+
+function renderIndiaSymbolOptions(symbols) {
+  indiaSymbols = symbols;
+  const priceSelect = $('#india-symbol');
+  const analyticsSelect = $('#india-analytics-symbols');
+  const entries = symbols.map((item) => `<option value="${escapeHtml(item.symbol)}">${escapeHtml(item.symbol)} (${item.row_count} rows)</option>`).join('');
+  priceSelect.innerHTML = entries;
+  const mostComplete = [...symbols].sort((left, right) => right.row_count - left.row_count)[0];
+  if (mostComplete) priceSelect.value = mostComplete.symbol;
+  analyticsSelect.innerHTML = symbols.map((item) => `<option value="${escapeHtml(item.symbol)}"${item.row_count < 3 ? ' disabled' : ''}>${escapeHtml(item.symbol)} (${item.row_count} rows)</option>`).join('');
+  const capable = symbols.filter((item) => item.row_count >= 3);
+  capable.slice(0, 2).forEach((item) => {
+    const option = [...analyticsSelect.options].find((candidate) => candidate.value === item.symbol);
+    if (option) option.selected = true;
+  });
+  renderIndiaDateBounds();
+}
+
+function renderIndiaDateBounds() {
+  const symbol = $('#india-symbol').value;
+  const selected = indiaSymbols.find((item) => item.symbol === symbol);
+  if (!selected) return;
+  $('#india-start').min = selected.start_date;
+  $('#india-start').max = selected.end_date;
+  $('#india-end').min = selected.start_date;
+  $('#india-end').max = selected.end_date;
+  $('#india-start').value = selected.start_date;
+  $('#india-end').value = selected.end_date;
+}
+
+async function loadIndiaData() {
+  indiaMessage('#india-message', 'Loading local India status and available symbols...');
+  try {
+    const [status, symbolResult] = await Promise.all([
+      request('/api/india/status'),
+      request('/api/india/symbols'),
+    ]);
+    renderIndiaStatus(status);
+    renderIndiaSymbolOptions(symbolResult.symbols || []);
+    indiaMessage('#india-message', `${symbolResult.symbols.length} symbols have local price records. No provider or US-market database was queried.`);
+    await loadIndiaFundamentalsSymbols();
+    try {
+      const backtest = await request('/api/india/portfolio/backtest/status');
+      if (backtest.available) $('#india-backtest-status').textContent = backtest.message;
+      else $('#india-backtest-status').textContent = backtest.message;
+    } catch (error) {
+      $('#india-backtest-status').textContent = `India backtest status unavailable: ${error.message}`;
+    }
+  } catch (error) {
+    indiaMessage('#india-message', error.message, true);
+    $('#india-data-status').innerHTML = `<span class="empty-inline">${escapeHtml(error.message)}</span>`;
+    $('#india-symbol').innerHTML = '';
+    $('#india-analytics-symbols').innerHTML = '';
+  }
+}
+
+async function loadIndiaPrices() {
+  const symbol = $('#india-symbol').value;
+  const start = $('#india-start').value;
+  const end = $('#india-end').value;
+  if (!symbol || !start || !end || start > end) {
+    indiaMessage('#india-price-message', 'Choose an available symbol and a date range within its recorded dates.', true);
+    return;
+  }
+  indiaMessage('#india-price-message', 'Loading actual local India price rows...');
+  try {
+    const query = new URLSearchParams({ symbol, start_date: start, end_date: end });
+    const data = await request(`/api/india/prices?${query}`);
+    const rows = data.prices || [];
+    if (!rows.length) throw new Error('No price rows were returned for these dates.');
+    $('#india-price-table tbody').innerHTML = rows.map((row) => `<tr><td>${escapeHtml(row.Date)}</td><td>${indiaCurrency(row.Open)}</td><td>${indiaCurrency(row.High)}</td><td>${indiaCurrency(row.Low)}</td><td>${indiaCurrency(row.Close)}</td><td>${indiaCurrency(row['Adjusted Close'])}</td><td>${Number(row.Volume).toLocaleString('en-IN')}</td></tr>`).join('');
+    drawIndiaChart('#india-price-chart', rows.map((row) => ({ date: row.Date, value: Number(row.Close) })));
+    indiaMessage('#india-price-message', `${rows.length} observed rows for ${data.symbol}, ${data.start_date} to ${data.end_date}. Prices are taken directly from the validated India CSV.`);
+  } catch (error) {
+    $('#india-price-table tbody').innerHTML = '<tr><td colspan="7" class="empty-cell">No India price rows loaded.</td></tr>';
+    $('#india-price-chart').innerHTML = `<div class="chart-empty">${escapeHtml(error.message)}</div>`;
+    indiaMessage('#india-price-message', error.message, true);
+  }
+}
+
+function drawIndiaChart(selector, values) {
+  const container = $(selector);
+  if (values.length < 2) {
+    container.innerHTML = '<div class="chart-empty">At least two actual observations are needed to draw a price chart.</div>';
+    return;
+  }
+  const data = sampleSeries(values);
+  const width = 900, height = 270, pad = { top: 18, right: 20, bottom: 32, left: 76 };
+  const min = Math.min(...data.map((item) => item.value));
+  const max = Math.max(...data.map((item) => item.value));
+  const range = max - min || 1;
+  const points = data.map((item, index) => ({
+    x: pad.left + index * ((width - pad.left - pad.right) / (data.length - 1)),
+    y: pad.top + (max - item.value) * ((height - pad.top - pad.bottom) / range),
+  }));
+  const polyline = points.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ');
+  const ticks = [0, .5, 1].map((ratio) => {
+    const y = pad.top + ratio * (height - pad.top - pad.bottom);
+    return `<g><line x1="${pad.left}" x2="${width - pad.right}" y1="${y}" y2="${y}" stroke="#20352a"/><text x="4" y="${y + 4}" fill="#92a397" font-size="10">${escapeHtml(indiaCurrency(max - ratio * range))}</text></g>`;
+  }).join('');
+  container.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Indian stock close price in rupees"><title>Actual India close prices from local CSV</title>${ticks}<polyline points="${polyline}" fill="none" stroke="#31d78a" stroke-width="2.5"/></svg>`;
+}
+
+async function loadIndiaAnalytics() {
+  const message = $('#india-analytics-message');
+  const symbols = [...$('#india-analytics-symbols').selectedOptions].map((option) => option.value);
+  if (!symbols.length) {
+    indiaMessage('#india-analytics-message', 'Select at least one symbol with three or more recorded rows.', true);
+    return;
+  }
+  const start = $('#india-start').value;
+  const end = $('#india-end').value;
+  if (!start || !end || start >= end) {
+    indiaMessage('#india-analytics-message', 'Choose a start date before the end date.', true);
+    return;
+  }
+  const weight = 1 / symbols.length;
+  const weights = Object.fromEntries(symbols.map((symbol) => [symbol, weight]));
+  message.className = 'form-message';
+  message.textContent = 'Calculating equal-weight analytics from actual overlapping adjusted-close prices...';
+  try {
+    const data = await request('/api/india/portfolio/analytics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbols, weights, start_date: start, end_date: end }),
+    });
+    const metrics = data.performance;
+    $('#india-analytics-result').innerHTML = [
+      ['Assets and weights', Object.entries(data.weights).map(([name, value]) => `${name} ${percent(value)}`).join(', ')],
+      ['Common price observations', data.observation_count],
+      ['Initial investment', indiaCurrency(metrics.initial_investment)],
+      ['Ending value', indiaCurrency(metrics.current_value)],
+      ['Total return', percent(metrics.total_return)],
+      ['Annualized return', percent(metrics.annualized_return)],
+      ['Annualized volatility', percent(data.risk.annualized_volatility)],
+      ['Maximum drawdown', percent(data.risk.maximum_drawdown)],
+      ['Price basis', data.price_basis],
+    ].map(([label, value]) => `<div class="result-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('');
+    drawIndiaChart('#india-analytics-chart', data.portfolio_values.map((item) => ({ date: item.date, value: Number(item.value) })));
+    indiaMessage('#india-analytics-message', 'Calculated from actual India CSV observations using a fixed equal-weight portfolio. It is not an India-trained RL result.');
+  } catch (error) {
+    $('#india-analytics-result').innerHTML = `<span class="empty-inline">${escapeHtml(error.message)}</span>`;
+    $('#india-analytics-chart').innerHTML = `<div class="chart-empty">${escapeHtml(error.message)}</div>`;
+    indiaMessage('#india-analytics-message', error.message, true);
+  }
+}
+
+async function loadIndiaFundamentalsSymbols() {
+  try {
+    const result = await request('/api/india/fundamentals');
+    const select = $('#india-fundamentals-symbol');
+    select.innerHTML = result.symbols.map((symbol) => `<option value="${escapeHtml(symbol)}">${escapeHtml(symbol)}</option>`).join('');
+    if (result.symbols.length) await loadIndiaFundamentals();
+    if (result.manifest?.limitations?.length) {
+      $('#india-fundamentals-message').textContent = `CSV limitations: ${result.manifest.limitations.join(' ')}`;
+    }
+  } catch (error) {
+    $('#india-fundamentals-result').innerHTML = `<span class="empty-inline">${escapeHtml(error.message)}</span>`;
+    indiaMessage('#india-fundamentals-message', error.message, true);
+  }
+}
+
+async function loadIndiaFundamentals() {
+  const symbol = $('#india-fundamentals-symbol').value;
+  if (!symbol) return;
+  try {
+    const result = await request(`/api/india/fundamentals?symbol=${encodeURIComponent(symbol)}`);
+    const columns = ['Symbol', 'Reporting Period', 'Reporting Date', 'Currency', 'Units', 'Revenue', 'Net Profit', 'EPS', 'Source', 'Provenance Status'];
+    const header = `<thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead>`;
+    const body = result.records.map((record) => `<tr>${columns.map((column) => `<td>${escapeHtml(record[column] ?? '--')}</td>`).join('')}</tr>`).join('');
+    $('#india-fundamentals-result').innerHTML = `<table>${header}<tbody>${body}</tbody></table>`;
+    indiaMessage('#india-fundamentals-message', `${result.record_count} existing fundamentals record(s). Source values are unverified and missing financial fields remain blank.`);
+  } catch (error) {
+    $('#india-fundamentals-result').innerHTML = `<span class="empty-inline">${escapeHtml(error.message)}</span>`;
+    indiaMessage('#india-fundamentals-message', error.message, true);
+  }
+}
+
+$('#india-symbol').addEventListener('change', renderIndiaDateBounds);
+$('#india-load-prices').addEventListener('click', loadIndiaPrices);
+$('#india-run-analytics').addEventListener('click', loadIndiaAnalytics);
+$('#india-load-fundamentals').addEventListener('click', loadIndiaFundamentals);
+$('#india-fundamentals-symbol').addEventListener('change', loadIndiaFundamentals);
+$('#india-refresh').addEventListener('click', loadIndiaData);
+
 function renderRisk(risk) {
   const values = [['Volatility', percent(risk?.annualized_volatility)], ['Sharpe ratio', number(risk?.sharpe_ratio)], ['Max drawdown', percent(risk?.maximum_drawdown)], ['CVaR', percent(risk?.cvar)]];
   $('#risk-summary').innerHTML = values.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('');
@@ -289,5 +510,6 @@ $('#synthetic-form').addEventListener('submit', async (event) => { event.prevent
 async function refreshDashboard() {
   $('#api-status').textContent = 'Refreshing'; $('#api-status').classList.remove('online');
   try { await refreshStorage(); const status = await request('/api/status'); $('#api-status').textContent = `API online - ${status.mode}`; $('#api-status').classList.add('online'); } catch (error) { $('#api-status').textContent = 'API unavailable'; }
+  await loadIndiaData();
 }
 $('#refresh-dashboard').addEventListener('click', refreshDashboard); $('#refresh-storage').addEventListener('click', refreshStorage); refreshDashboard();

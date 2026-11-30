@@ -1,0 +1,87 @@
+.india-grid {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  gap: 14px;
+}
+
+.india-lower-grid {
+  margin-top: 14px;
+}
+
+.india-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.india-controls label,
+.india-controls-label,
+.india-multiselect-label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.india-controls input,
+.india-controls select,
+.india-controls-label select,
+.india-multiselect-label select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #08100c;
+  color: var(--text);
+  padding: 9px;
+  font: inherit;
+}
+
+.india-controls button {
+  grid-column: span 2;
+}
+
+.india-multiselect-label {
+  margin-bottom: 12px;
+}
+
+.india-multiselect-label select {
+  min-height: 120px;
+}
+
+.india-note {
+  margin-top: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 13, 11, .45);
+  color: var(--muted);
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#india-price-table,
+#india-fundamentals-result table {
+  min-width: 720px;
+}
+
+#india-price-table th {
+  cursor: default;
+}
+
+@media (max-width: 1000px) {
+  .india-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .india-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .india-controls button {
+    grid-column: auto;
+  }
+}
