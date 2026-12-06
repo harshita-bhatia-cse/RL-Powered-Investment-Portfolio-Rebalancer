@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import logging
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from src.analytics import (
@@ -16,16 +18,33 @@ from src.analytics import (
     validate_weights,
 )
 from src.data.india_daily_preprocessing import load_indian_daily_dataset
+from src.data.india_latest_market_data import (
+    IndiaMarketDataPermissionError,
+    IndiaMarketProviderCompatibilityError,
+    fetch_latest_india_market_data,
+)
 from src.data.india_market_data_service import (
     IndiaMarketDataError,
     IndiaMarketDataService,
     IndiaMarketRangeError,
     IndiaMarketSymbolError,
 )
+from src.data.india_market_provider import (
+    IndiaProviderError,
+    IndiaProviderRateLimitError,
+    create_india_market_provider,
+)
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
+from src.data.india_synthetic_market import load_latest_india_synthetic_market_data
 from src.rl.environment.india_daily_portfolio_env import IndiaDailyPortfolioEnv
+from src.services.india_synthetic_portfolio import (
+    IndiaSyntheticPortfolioService,
+    IndiaSyntheticPortfolioUnavailable,
+)
 
 
 router = APIRouter(prefix="/api/india", tags=["India market"])
+logger = logging.getLogger(__name__)
 
 
 def get_india_market_service() -> IndiaMarketDataService:
@@ -40,12 +59,333 @@ def _service_error(error: IndiaMarketDataError) -> HTTPException:
     return HTTPException(status_code=503, detail=str(error))
 
 
+def _synthetic_service_error(error: Exception) -> HTTPException:
+    logger.warning(
+        "India synthetic API request failed (%s)",
+        type(error).__name__,
+    )
+    if isinstance(error, IndiaSyntheticPortfolioUnavailable):
+        return HTTPException(status_code=503, detail=str(error))
+    if isinstance(error, FileNotFoundError):
+        return HTTPException(status_code=503, detail=str(error))
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=422, detail=str(error))
+    if isinstance(error, OSError):
+        return HTTPException(
+            status_code=500,
+            detail="Synthetic India data or simulation storage is unavailable.",
+        )
+    raise error
+
+
+def _get_synthetic_portfolio_service(
+    request: Request,
+    *,
+    initial_capital: float = 100_000.0,
+) -> IndiaSyntheticPortfolioService:
+    app_state = request.app.state
+    existing = getattr(app_state, "india_synthetic_portfolio_service", None)
+    if existing is not None and existing.initial_capital == float(initial_capital):
+        return existing
+    services = getattr(
+        app_state,
+        "india_synthetic_portfolio_services",
+        None,
+    )
+    if services is None:
+        services = {}
+        app_state.india_synthetic_portfolio_services = services
+    service_key = float(initial_capital)
+    if service_key not in services:
+        services[service_key] = IndiaSyntheticPortfolioService(
+            artifact_root=getattr(
+                app_state,
+                "india_synthetic_ppo_artifact_root",
+                None,
+            ),
+            simulation_root=getattr(
+                app_state,
+                "india_synthetic_simulation_root",
+                None,
+            ),
+            initial_capital=initial_capital,
+        )
+    return services[service_key]
+
+
+class IndiaSyntheticSimulationRequest(BaseModel):
+    initial_capital: float = Field(
+        default=100_000.0,
+        gt=0,
+        allow_inf_nan=False,
+    )
+
+    model_config = {"extra": "forbid"}
+
+
+class IndiaSyntheticLatestMarketDataResponse(BaseModel):
+    market: Literal["India"]
+    synthetic: Literal[True]
+    source_type: Literal["india_synthetic"]
+    data_source: Literal["synthetic_generator"]
+    disclaimer: str
+    symbols: list[str]
+    latest_available_trading_date: date
+    date_range: dict[str, Any]
+    data: list[dict[str, Any]]
+    provenance: dict[str, Any]
+
+
+class IndiaSyntheticSimulationResponse(BaseModel):
+    schema_version: int
+    simulation_id: str
+    market: Literal["India"]
+    synthetic: Literal[True]
+    source_type: Literal["india_synthetic"]
+    disclaimer: str
+    created_at: str
+    model_run_id: str
+    synthetic_dataset_id: str
+    random_seed: int
+    initial_capital: float
+    currency: Literal["INR"]
+    symbols: list[str]
+    simulation_date_range: dict[str, Any]
+    latest_portfolio: dict[str, Any]
+    sessions: list[dict[str, Any]]
+    performance: dict[str, Any]
+    recommendations: list[dict[str, Any]]
+    report_path: str
+
+
 @router.get("/status")
 def india_market_status() -> dict[str, Any]:
     try:
         return get_india_market_service().market_status()
     except IndiaMarketDataError as error:
         raise _service_error(error) from error
+
+
+@router.get(
+    "/market-data/latest",
+    response_model=IndiaSyntheticLatestMarketDataResponse,
+)
+def india_latest_synthetic_market_data(request: Request) -> dict[str, Any]:
+    """Return generated synthetic sessions; never calls an external provider."""
+    try:
+        return load_latest_india_synthetic_market_data(
+            output_root=getattr(
+                request.app.state,
+                "india_synthetic_data_root",
+                None,
+            ),
+            sessions=7,
+        )
+    except (FileNotFoundError, OSError, ValueError) as error:
+        raise _synthetic_service_error(error) from error
+
+
+@router.get("/market-data/provider-latest")
+def india_provider_latest_market_data(request: Request) -> dict[str, Any]:
+    """Fetch a permission-gated, versioned seven-calendar-day market snapshot."""
+    app_state = request.app.state
+    permission_status = getattr(
+        app_state,
+        "india_latest_market_permission_status",
+        os.environ.get("INDIA_DATA_LICENSE_STATUS", "unverified"),
+    )
+    permission_evidence = getattr(
+        app_state,
+        "india_latest_market_permission_evidence_reference",
+        os.environ.get("INDIA_DATA_PERMISSION_EVIDENCE_REFERENCE", ""),
+    )
+    fetch_setting = getattr(
+        app_state,
+        "india_latest_market_fetch_enabled",
+        os.environ.get("INDIA_LATEST_DATA_FETCH_ENABLED", "false"),
+    )
+    fetch_enabled = (
+        fetch_setting is True
+        or str(fetch_setting).strip().lower() in ("1", "true", "yes")
+    )
+    if (
+        str(permission_status).strip().lower() != "approved"
+        or not str(permission_evidence).strip()
+        or not fetch_enabled
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "india_market_data_permission_required",
+                "message": (
+                    "India market data retrieval is disabled until data-use "
+                    "permission is explicitly approved, evidenced, and enabled."
+                ),
+                "permission_status": str(permission_status).strip().lower(),
+            },
+        )
+
+    provider = getattr(app_state, "india_daily_market_provider", None)
+    if provider is None:
+        try:
+            provider = create_india_market_provider()
+        except (IndiaProviderError, ValueError) as error:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "india_market_provider_unavailable",
+                    "message": "The configured India market provider is unavailable.",
+                    "error_type": type(error).__name__,
+                },
+            ) from error
+
+    try:
+        return fetch_latest_india_market_data(
+            provider=provider,
+            permission_status=str(permission_status),
+            permission_evidence_reference=str(permission_evidence),
+            fetch_enabled=fetch_enabled,
+            storage_root=getattr(
+                app_state,
+                "india_latest_market_storage_root",
+                None,
+            ),
+        )
+    except IndiaMarketDataPermissionError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "india_market_data_permission_required",
+                "message": str(error),
+            },
+        ) from error
+    except IndiaMarketProviderCompatibilityError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "india_market_provider_unsupported",
+                "message": str(error),
+            },
+        ) from error
+    except IndiaProviderRateLimitError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "india_market_provider_rate_limited",
+                "message": "The configured India market provider rate-limited the request.",
+            },
+        ) from error
+    except IndiaProviderError as error:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "india_market_provider_error",
+                "message": (
+                    "The India market provider request or response failed; "
+                    "provider details are withheld."
+                ),
+                "error_type": type(error).__name__,
+            },
+        ) from error
+    except OSError as error:
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": "india_market_storage_error",
+                "message": "The India market-data snapshot could not be stored.",
+                "error_type": type(error).__name__,
+            },
+        ) from error
+
+
+@router.get("/portfolio")
+def india_synthetic_portfolio(request: Request) -> dict[str, Any]:
+    try:
+        report = _get_synthetic_portfolio_service(
+            request,
+        ).run_seven_session_simulation()
+    except (IndiaSyntheticPortfolioUnavailable, OSError, ValueError) as error:
+        raise _synthetic_service_error(error) from error
+    return {
+        "market": report["market"],
+        "synthetic": report["synthetic"],
+        "disclaimer": report["disclaimer"],
+        "simulation_id": report["simulation_id"],
+        "initial_capital": report["initial_capital"],
+        "latest_portfolio": report["latest_portfolio"],
+    }
+
+
+@router.get("/portfolio/performance")
+def india_synthetic_portfolio_performance(request: Request) -> dict[str, Any]:
+    try:
+        report = _get_synthetic_portfolio_service(
+            request,
+        ).run_seven_session_simulation()
+    except (IndiaSyntheticPortfolioUnavailable, OSError, ValueError) as error:
+        raise _synthetic_service_error(error) from error
+    return {
+        "market": report["market"],
+        "synthetic": report["synthetic"],
+        "disclaimer": report["disclaimer"],
+        "simulation_date_range": report["simulation_date_range"],
+        "performance": report["performance"],
+    }
+
+
+@router.get("/portfolio/history")
+def india_synthetic_portfolio_history(request: Request) -> dict[str, Any]:
+    try:
+        report = _get_synthetic_portfolio_service(
+            request,
+        ).run_seven_session_simulation()
+    except (IndiaSyntheticPortfolioUnavailable, OSError, ValueError) as error:
+        raise _synthetic_service_error(error) from error
+    return {
+        "market": report["market"],
+        "synthetic": report["synthetic"],
+        "simulation_id": report["simulation_id"],
+        "simulation_date_range": report["simulation_date_range"],
+        "sessions": report["sessions"],
+    }
+
+
+@router.get("/recommendations")
+def india_synthetic_recommendations(request: Request) -> dict[str, Any]:
+    try:
+        report = _get_synthetic_portfolio_service(
+            request,
+        ).run_seven_session_simulation()
+    except (IndiaSyntheticPortfolioUnavailable, OSError, ValueError) as error:
+        raise _synthetic_service_error(error) from error
+    return {
+        "market": report["market"],
+        "synthetic": report["synthetic"],
+        "disclaimer": report["disclaimer"],
+        "simulation_date_range": report["simulation_date_range"],
+        "recommendations": report["recommendations"],
+    }
+
+
+@router.post(
+    "/simulation/run",
+    response_model=IndiaSyntheticSimulationResponse,
+)
+def run_india_synthetic_simulation(
+    request: Request,
+    payload: IndiaSyntheticSimulationRequest | None = None,
+) -> dict[str, Any]:
+    try:
+        return _get_synthetic_portfolio_service(
+            request,
+            initial_capital=(
+                payload.initial_capital
+                if payload is not None
+                else 100_000.0
+            ),
+        ).run_seven_session_simulation()
+    except (IndiaSyntheticPortfolioUnavailable, OSError, ValueError) as error:
+        raise _synthetic_service_error(error) from error
 
 
 @router.get("/symbols")
@@ -246,11 +586,10 @@ def _prepare_india_backtest(
     status = market_status or service.market_status()
     if not status["training_ready"]:
         raise ValueError("the India market manifest is not training-ready")
-    symbols = [item["symbol"] for item in status["symbols"]]
     dataset = load_indian_daily_dataset(
         service.validated_csv,
         manifest_json=service.market_manifest,
-        symbols=symbols,
+        symbols=INDIA_PPO_SYMBOLS,
     )
     train_env = IndiaDailyPortfolioEnv(dataset, partition="train")
     test_env = IndiaDailyPortfolioEnv(

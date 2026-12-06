@@ -31,9 +31,10 @@ load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
 
 def _symbols_from_environment() -> tuple[IndiaMarketSymbol, ...]:
+    configured_symbols = os.environ.get("INDIA_DATA_SYMBOLS", "").strip()
     use_universe = os.environ.get(
         "INDIA_USE_STOCK_UNIVERSE",
-        "false",
+        "true" if not configured_symbols else "false",
     ).strip().lower() in ("1", "true", "yes")
     if use_universe:
         sector = os.environ.get("INDIA_STOCK_UNIVERSE_SECTOR", "").strip()
@@ -48,7 +49,7 @@ def _symbols_from_environment() -> tuple[IndiaMarketSymbol, ...]:
             raise ValueError("configured India stock universe contains no symbols")
         return tuple(IndiaMarketSymbol(value) for value in values)
 
-    raw = os.environ.get("INDIA_DATA_SYMBOLS", "").strip()
+    raw = configured_symbols
     for separator in (";", "|"):
         raw = raw.replace(separator, ",")
     values = tuple(

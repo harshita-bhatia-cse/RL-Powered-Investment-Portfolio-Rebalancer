@@ -18,6 +18,11 @@ from src.data.india_daily_preprocessing import (
     IndiaFeatureScaler,
     load_indian_daily_dataset,
 )
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
+from src.data.indian_etf_csv import (
+    IndianETFIngestionConfig,
+    validate_indian_etf_csv,
+)
 from src.rl.environment.india_daily_portfolio_env import (
     IndiaDailyPortfolioEnv,
 )
@@ -74,7 +79,7 @@ def prepare_india_ppo_training(
     *,
     validated_csv: str | Path,
     manifest_json: str | Path,
-    symbols: tuple[str, ...],
+    symbols: tuple[str, ...] = INDIA_PPO_SYMBOLS,
     seed: int,
     ppo_config: PPOConfig | None = None,
     training_options: TrainingOptions | None = None,
@@ -113,11 +118,43 @@ def prepare_india_ppo_training(
             "India data requires explicit approved license/permission status."
         )
 
+    selected_symbols = tuple(str(symbol).strip().upper() for symbol in symbols)
+    if selected_symbols != INDIA_PPO_SYMBOLS:
+        raise ValueError(
+            "India PPO preparation must use the configured six-stock universe: "
+            + ", ".join(INDIA_PPO_SYMBOLS)
+        )
+
+    readiness_config = IndianETFIngestionConfig(
+        symbols=selected_symbols,
+        provider=str(preflight_manifest.get("provider", "unknown")),
+        retrieval_timestamp=str(
+            preflight_manifest.get("retrieval_timestamp", "unknown")
+        ),
+        adjustment_methodology=str(
+            preflight_manifest.get("adjustment_methodology", "unknown")
+        ),
+        license_permission_status=str(
+            preflight_manifest.get("license_permission_status", "unverified")
+        ),
+    )
+    try:
+        readiness = validate_indian_etf_csv(validated_csv, readiness_config)
+    except (OSError, ValueError) as error:
+        raise IndiaDataNotReadyError(
+            f"India PPO data failed training-readiness validation: {error}"
+        ) from error
+    if not readiness["training_ready"]:
+        reasons = "; ".join(readiness["training_readiness_reasons"])
+        raise IndiaDataNotReadyError(
+            f"India PPO data failed training-readiness validation: {reasons}"
+        )
+
     try:
         dataset = load_indian_daily_dataset(
             validated_csv,
             manifest_json=manifest_json,
-            symbols=symbols,
+            symbols=selected_symbols,
         )
     except ValueError as error:
         try:

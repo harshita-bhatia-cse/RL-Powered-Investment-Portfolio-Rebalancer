@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import date
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from src.api.analytics_api import app as dashboard_app
 from src.api.india_market_api import router
 from src.data.india_market_data_service import IndiaMarketDataService
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
 
 
 class IndiaMarketAPITests(unittest.TestCase):
@@ -86,7 +88,11 @@ class IndiaMarketAPITests(unittest.TestCase):
         symbols = self.client.get("/api/india/symbols")
 
         self.assertEqual(status.status_code, 200, status.text)
-        self.assertTrue(status.json()["training_ready"])
+        self.assertFalse(status.json()["training_ready"])
+        self.assertIn(
+            "insufficient common trading sessions: 8 available, 252 required",
+            status.json()["validation"]["training_readiness_reasons"],
+        )
         self.assertEqual(status.json()["row_count"], 16)
         self.assertEqual(
             [(item["symbol"], item["row_count"]) for item in symbols.json()["symbols"]],
@@ -219,10 +225,10 @@ class IndiaMarketAPITests(unittest.TestCase):
         self.assertIn("CSV is missing", fundamentals.json()["detail"])
 
     def test_ready_india_backtest_uses_environment_and_no_trained_agent(self):
-        dates = pd.bdate_range("2023-01-02", periods=120)
+        dates = pd.bdate_range("2023-01-02", periods=300)
         rows = []
         for index, timestamp in enumerate(dates):
-            for offset, symbol in enumerate(("AAA.NS", "BBB.NS")):
+            for offset, symbol in enumerate(INDIA_PPO_SYMBOLS):
                 close = 100.0 + index * 0.3 + offset * 10
                 rows.append({
                     "Date": timestamp.strftime("%Y-%m-%d"),
@@ -235,6 +241,18 @@ class IndiaMarketAPITests(unittest.TestCase):
                     "Volume": 1000 + index,
                 })
         pd.DataFrame(rows).to_csv(self.market_csv, index=False)
+        self.market_manifest.write_text(
+            json.dumps({
+                "symbols": list(INDIA_PPO_SYMBOLS),
+                "provider": "Fixture provider",
+                "source": "Fixture CSV",
+                "retrieval_timestamp": "2024-01-11T00:00:00Z",
+                "adjustment_methodology": "provider-adjusted-close",
+                "license_permission_status": "approved",
+                "training_ready": True,
+            }),
+            encoding="utf-8",
+        )
 
         response = self.client.post(
             "/api/india/portfolio/backtest",

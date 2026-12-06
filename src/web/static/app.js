@@ -240,6 +240,7 @@ function renderIndiaStatus(status) {
     ['Training ready', status.training_ready ? 'Yes' : 'No'],
     ['Data quality', quality ? `Completeness ${quality.completeness}% | accuracy ${quality.accuracy}% | duplicates ${validation.duplicate_rows}` : 'No quality report'],
     ['Validation issues', (validation.issues || []).join('; ') || 'None'],
+    ['Training blockers', (validation.training_readiness_reasons || []).join('; ') || 'None'],
   ];
   $('#india-data-status').innerHTML = entries.map(([label, value]) => `<div class="result-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('');
   $('#india-backtest-status').textContent = status.training_ready

@@ -9,6 +9,7 @@ from src.data.indian_etf_csv import (
     ingest_indian_etf_csv,
     validate_indian_etf_csv,
 )
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
 
 
 def write_csv(path: Path, rows: list[dict]) -> None:
@@ -52,6 +53,7 @@ class IndianETFCSVTests(unittest.TestCase):
             retrieval_timestamp="2024-01-04T00:00:00+00:00",
             adjustment_methodology="provider-adjusted-close",
             license_permission_status="approved",
+            minimum_common_sessions=2,
         )
 
         report = ingest_indian_etf_csv(csv_path, config, output_dir=self.output_dir)
@@ -59,12 +61,104 @@ class IndianETFCSVTests(unittest.TestCase):
         self.assertTrue(report["valid"])
         self.assertTrue(report["training_ready"])
         self.assertEqual(report["common_sessions"]["count"], 2)
+        self.assertEqual(report["training_readiness_reasons"], [])
         self.assertTrue((self.output_dir / "raw" / "indian_etfs.csv").exists())
         self.assertTrue(
             (self.output_dir / "validated" / "indian_etf_validated.csv").exists()
         )
         manifest = self.output_dir / "indian_etf_ingestion_manifest.json"
         self.assertTrue(manifest.exists())
+
+    def test_adjusted_close_is_optional_but_missing_adjustment_blocks_training(self):
+        csv_path = self.input_dir / "raw_ohlcv.csv"
+        row = self.valid_row()
+        row.pop("Adjusted Close")
+        write_csv(csv_path, [row])
+        config = IndianETFIngestionConfig(
+            symbols=("NIFTYBEES",),
+            provider="Test Provider",
+            retrieval_timestamp="2024-01-04T00:00:00Z",
+            license_permission_status="unverified",
+            minimum_common_sessions=1,
+        )
+
+        report = ingest_indian_etf_csv(
+            csv_path,
+            config,
+            output_dir=self.output_dir,
+        )
+
+        self.assertTrue(report["valid"])
+        self.assertFalse(report["training_ready"])
+        self.assertFalse(report["adjusted_close_available"])
+        self.assertIsNone(report["quality"])
+        self.assertIn(
+            "adjusted close data or its methodology is missing or unverified",
+            report["training_readiness_reasons"],
+        )
+        validated = pd.read_csv(report["validated_output"])
+        self.assertNotIn("Adjusted Close", validated.columns)
+        self.assertEqual(list(validated.columns), [
+            "Date", "Symbol", "Open", "High", "Low", "Close", "Volume",
+        ])
+
+    def test_six_stock_training_readiness_requires_aligned_minimum_history(self):
+        dates = pd.bdate_range("2023-01-02", periods=252)
+        rows = []
+        for index, timestamp in enumerate(dates):
+            for symbol_index, symbol in enumerate(INDIA_PPO_SYMBOLS):
+                close = 100.0 + index * 0.1 + symbol_index
+                rows.append(self.valid_row(
+                    timestamp.strftime("%Y-%m-%d"),
+                    symbol,
+                    close,
+                ))
+        csv_path = self.input_dir / "six_stocks.csv"
+        write_csv(csv_path, rows)
+        config = IndianETFIngestionConfig(
+            symbols=INDIA_PPO_SYMBOLS,
+            provider="Approved fixture provider",
+            retrieval_timestamp="2024-01-04T00:00:00Z",
+            adjustment_methodology="provider-adjusted-close",
+            license_permission_status="approved",
+        )
+
+        ready = validate_indian_etf_csv(csv_path, config)
+        self.assertTrue(ready["valid"])
+        self.assertTrue(ready["training_ready"])
+        self.assertEqual(ready["symbols"], list(INDIA_PPO_SYMBOLS))
+        self.assertEqual(ready["common_sessions"]["count"], 252)
+        self.assertEqual(
+            ready["validated_rows_by_symbol"],
+            {symbol: 252 for symbol in INDIA_PPO_SYMBOLS},
+        )
+
+        rows.pop()
+        write_csv(csv_path, rows)
+        insufficient = validate_indian_etf_csv(csv_path, config)
+        self.assertTrue(insufficient["valid"])
+        self.assertFalse(insufficient["training_ready"])
+        self.assertEqual(insufficient["common_sessions"]["count"], 251)
+        self.assertTrue(any(
+            "insufficient common trading sessions" in reason
+            for reason in insufficient["training_readiness_reasons"]
+        ))
+
+    def test_unapproved_data_reports_permission_readiness_blocker(self):
+        csv_path = self.input_dir / "unapproved.csv"
+        write_csv(csv_path, [self.valid_row()])
+        report = validate_indian_etf_csv(
+            csv_path,
+            IndianETFIngestionConfig(
+                symbols=("NIFTYBEES",),
+                minimum_common_sessions=1,
+            ),
+        )
+        self.assertFalse(report["training_ready"])
+        self.assertIn(
+            "data usage permission is not explicitly approved",
+            report["training_readiness_reasons"],
+        )
 
     def test_unknown_provenance_prevents_training_ready_status(self):
         csv_path = self.input_dir / "unknown.csv"

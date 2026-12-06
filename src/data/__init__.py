@@ -19,6 +19,7 @@ from .india_news import (
     normalize_india_news,
 )
 from .india_stock_universe import (
+    INDIA_PPO_SYMBOLS,
     INDIA_STOCK_UNIVERSE,
     SUPPORTED_SECTORS,
     IndiaStock,
@@ -36,6 +37,7 @@ __all__ = [
     "IndiaNewsCSVProvider",
     "ingest_india_news",
     "normalize_india_news",
+    "INDIA_PPO_SYMBOLS",
     "INDIA_STOCK_UNIVERSE",
     "SUPPORTED_SECTORS",
     "IndiaStock",

@@ -74,6 +74,17 @@ class IndiaDailyPreprocessingTests(unittest.TestCase):
                 symbols=("NIFTYBEES", "BANKBEES"),
             )
 
+    def test_raw_close_without_adjusted_close_is_not_used_for_training(self):
+        frame = pd.read_csv(self.csv_path).drop(columns=["Adjusted Close"])
+        raw_only_path = self.root / "raw_only.csv"
+        frame.to_csv(raw_only_path, index=False)
+        with self.assertRaisesRegex(ValueError, "missing required Phase 1 columns: Adjusted Close"):
+            load_indian_daily_dataset(
+                raw_only_path,
+                manifest_json=self.manifest_path,
+                symbols=("NIFTYBEES", "BANKBEES"),
+            )
+
     def test_rejects_duplicate_records_missing_values_and_bad_ohlc(self):
         frame = pd.read_csv(self.csv_path)
         duplicate = pd.concat([frame, frame.iloc[[0]]], ignore_index=True)

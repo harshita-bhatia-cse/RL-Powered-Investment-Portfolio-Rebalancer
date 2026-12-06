@@ -1,6 +1,7 @@
 import unittest
 
 from src.data.india_stock_universe import (
+    INDIA_PPO_SYMBOLS,
     INDIA_STOCK_UNIVERSE,
     india_stock_universe_symbols,
     validate_india_stock_universe,
@@ -8,47 +9,40 @@ from src.data.india_stock_universe import (
 
 
 class IndiaStockUniverseTests(unittest.TestCase):
-    def test_tata_motors_securities_replaced_with_two_distinct_entries(self):
+    def test_selected_six_stock_universe_has_requested_symbols_and_names(self):
         universe = validate_india_stock_universe()
         symbols = tuple(entry.nse_symbol for entry in universe)
 
-        self.assertNotIn("TATAMOTORS.NS", symbols)
-        self.assertIn("TMPV.NS", symbols)
-        self.assertIn("TMCV.NS", symbols)
+        self.assertEqual(symbols, INDIA_PPO_SYMBOLS)
+        self.assertEqual(len(universe), 6)
+        self.assertEqual(
+            tuple(entry.company_name for entry in universe),
+            (
+                "Reliance Industries",
+                "Tata Consultancy Services",
+                "Infosys",
+                "HDFC Bank",
+                "ICICI Bank",
+                "State Bank of India",
+            ),
+        )
+        self.assertTrue(all(entry.instrument_type == "stock" for entry in universe))
 
-        tmpv = next(entry for entry in universe if entry.nse_symbol == "TMPV.NS")
-        tmcv = next(entry for entry in universe if entry.nse_symbol == "TMCV.NS")
+    def test_banking_sector_returns_the_three_selected_banks(self):
+        symbols = india_stock_universe_symbols("Banking")
+        self.assertEqual(
+            symbols,
+            ("HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS"),
+        )
 
-        self.assertEqual(tmpv.company_name, "Tata Motors Passenger Vehicles Limited")
-        self.assertEqual(tmcv.company_name, "Tata Motors Limited (Commercial Vehicles)")
-        self.assertEqual(tmpv.sector, "Automobile")
-        self.assertEqual(tmcv.sector, "Automobile")
-        self.assertEqual(tmpv.instrument_type, "stock")
-        self.assertEqual(tmcv.instrument_type, "stock")
-        self.assertIsNotNone(tmpv.instrument_metadata)
-        self.assertIsNotNone(tmcv.instrument_metadata)
-        self.assertNotEqual(tmpv.instrument_metadata, tmcv.instrument_metadata)
-
-    def test_new_securities_do_not_assume_identical_history(self):
+    def test_universe_metadata_does_not_claim_live_mapping_verification(self):
         universe = validate_india_stock_universe()
-        tmpv = next(entry for entry in universe if entry.nse_symbol == "TMPV.NS")
-        tmcv = next(entry for entry in universe if entry.nse_symbol == "TMCV.NS")
-
-        for entry in (tmpv, tmcv):
-            self.assertIsNone(entry.listing_date)
-            self.assertIn("listing-date-not-verified", entry.listing_status)
-            self.assertIn("separate", entry.historical_scope)
-
-    def test_automobile_sector_symbols_contain_both_and_not_obsolete_symbol(self):
-        symbols = india_stock_universe_symbols("Automobile")
-        self.assertIn("TMPV.NS", symbols)
-        self.assertIn("TMCV.NS", symbols)
-        self.assertNotIn("TATAMOTORS.NS", symbols)
-
-    def test_all_universe_entries_still_validate(self):
-        entries = validate_india_stock_universe()
-        self.assertEqual(len(entries), len(set(entry.nse_symbol for entry in entries)))
-        self.assertGreater(len(entries), 20)
+        self.assertEqual(len(universe), len(set(entry.nse_symbol for entry in universe)))
+        self.assertEqual(INDIA_STOCK_UNIVERSE, universe)
+        self.assertEqual(
+            INDIA_STOCK_UNIVERSE[0].instrument_metadata["listing_status"],
+            "listing-date-not-verified",
+        )
 
 
 if __name__ == "__main__":

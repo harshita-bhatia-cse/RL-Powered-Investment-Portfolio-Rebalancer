@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from src.data.india_daily_preprocessing import load_indian_daily_dataset
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
 from src.rl.india_ppo_training import (
     INDIA_ARTIFACT_ROOT,
     IndiaDataNotReadyError,
@@ -23,10 +24,10 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.csv_path = self.root / "validated.csv"
         self.manifest_path = self.root / "manifest.json"
-        dates = pd.bdate_range("2023-01-02", periods=90)
+        dates = pd.bdate_range("2023-01-02", periods=252)
         rows = []
         for position, date in enumerate(dates):
-            for symbol_index, symbol in enumerate(("NIFTYBEES", "BANKBEES")):
+            for symbol_index, symbol in enumerate(INDIA_PPO_SYMBOLS):
                 close = 100.0 + position * 0.2 + symbol_index
                 rows.append({
                     "Date": date.strftime("%Y-%m-%d"),
@@ -41,7 +42,7 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
         pd.DataFrame(rows).to_csv(self.csv_path, index=False)
         self.manifest_path.write_text(json.dumps({
             "training_ready": True,
-            "symbols": ["NIFTYBEES", "BANKBEES"],
+            "symbols": list(INDIA_PPO_SYMBOLS),
             "provider": "Test Provider",
             "retrieval_timestamp": "2024-01-01T00:00:00Z",
             "adjustment_methodology": "provider-adjusted-close",
@@ -55,7 +56,6 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
         preparation = prepare_india_ppo_training(
             validated_csv=self.csv_path,
             manifest_json=self.manifest_path,
-            symbols=("NIFTYBEES", "BANKBEES"),
             seed=42,
             repository_root=self.root,
             output_dir=self.root / INDIA_ARTIFACT_ROOT,
@@ -87,7 +87,37 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
             prepare_india_ppo_training(
                 validated_csv=self.csv_path,
                 manifest_json=self.manifest_path,
+                seed=42,
+                repository_root=self.root,
+            )
+
+    def test_preparation_rejects_symbols_outside_selected_universe(self):
+        with self.assertRaisesRegex(ValueError, "six-stock universe"):
+            prepare_india_ppo_training(
+                validated_csv=self.csv_path,
+                manifest_json=self.manifest_path,
                 symbols=("NIFTYBEES", "BANKBEES"),
+                seed=42,
+                repository_root=self.root,
+            )
+
+    def test_preparation_rechecks_common_history_instead_of_trusting_manifest(self):
+        frame = pd.read_csv(self.csv_path)
+        frame = frame.loc[
+            ~(
+                (frame["Symbol"] == INDIA_PPO_SYMBOLS[-1])
+                & (frame["Date"] == frame["Date"].max())
+            )
+        ]
+        frame.to_csv(self.csv_path, index=False)
+
+        with self.assertRaisesRegex(
+            IndiaDataNotReadyError,
+            "insufficient common trading sessions",
+        ):
+            prepare_india_ppo_training(
+                validated_csv=self.csv_path,
+                manifest_json=self.manifest_path,
                 seed=42,
                 repository_root=self.root,
             )
@@ -96,7 +126,6 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
         preparation = prepare_india_ppo_training(
             validated_csv=self.csv_path,
             manifest_json=self.manifest_path,
-            symbols=("NIFTYBEES", "BANKBEES"),
             seed=42,
             repository_root=self.root,
         )
@@ -116,7 +145,6 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
             prepare_india_ppo_training(
                 validated_csv=self.csv_path,
                 manifest_json=self.manifest_path,
-                symbols=("NIFTYBEES", "BANKBEES"),
                 seed=42,
                 output_dir=self.root / ".artifacts" / "ppo",
                 repository_root=self.root,
@@ -127,7 +155,6 @@ class IndiaPPOTrainingPreparationTests(unittest.TestCase):
         preparation = prepare_india_ppo_training(
             validated_csv=self.csv_path,
             manifest_json=self.manifest_path,
-            symbols=("NIFTYBEES", "BANKBEES"),
             seed=42,
             training_options=options,
             repository_root=self.root,

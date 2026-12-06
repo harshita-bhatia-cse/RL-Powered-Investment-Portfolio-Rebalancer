@@ -137,6 +137,9 @@ class IndiaMarketDataService:
             "duplicate_rows": validation["duplicate_rows"],
             "per_symbol": validation["per_symbol"],
             "common_sessions": validation["common_sessions"],
+            "training_readiness_reasons": validation[
+                "training_readiness_reasons"
+            ],
             "quality": validation["quality"],
             "validated_row_count": validation["validated_row_count"],
             "provenance_status": validation["provenance_status"],

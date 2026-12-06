@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: india-synthetic-portfolio-rebalancer
+    runtime: python
+    plan: free
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      python -m src.rl.india_synthetic_training --seed 42 --timesteps 4096
+    startCommand: uvicorn src.api.analytics_api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/status
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: PYTHONPATH
+        value: .

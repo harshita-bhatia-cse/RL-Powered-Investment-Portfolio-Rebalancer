@@ -59,3 +59,42 @@ Without approval:
 
 Provider tests use mock `Ticker.history()` responses and do not access the live
 Yahoo API or real market data.
+
+## Provider-backed latest-data endpoint
+
+```text
+GET /api/india/market-data/provider-latest
+```
+
+The provider-backed endpoint is kept separate from the synthetic demo. It
+requests an inclusive seven-calendar-day range in India local time. Calendar
+dates are not treated as trading sessions: it reports provider-observed dates
+and does not infer holidays or fill missing observations. The response and a
+separate versioned snapshot are stored under
+`data/india_daily/latest_7d_runs/`.
+
+It is blocked by default and requires all three process settings:
+
+- `INDIA_DATA_LICENSE_STATUS=approved`
+- `INDIA_DATA_PERMISSION_EVIDENCE_REFERENCE=<reference to verified permission>`
+- `INDIA_LATEST_DATA_FETCH_ENABLED=true`
+
+Set these only after the relevant provider's retention and intended-use
+permission has been independently verified. These settings are assertions, not
+proof that permission was verified. The endpoint does not generate or return
+Adjusted Close in the API's OHLCV records or validated CSV, and it does not fill
+stale or missing prices. A provider must implement bounded daily `fetch`; the
+current Alpha Vantage adapter does not, so it is rejected.
+
+The demo endpoint `GET /api/india/market-data/latest` is separate and serves
+only the locally generated synthetic India dataset. It never calls a provider;
+see [India synthetic portfolio rebalancer](./india_synthetic_rebalancer.md).
+
+From the repository root, start the existing API with:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn src.api.analytics_api:app --host 127.0.0.1 --port 8000
+```
+
+Without the explicit permission settings above, the provider-backed endpoint
+returns HTTP 503 without creating a provider or making a data request.

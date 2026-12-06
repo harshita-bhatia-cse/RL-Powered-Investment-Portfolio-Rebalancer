@@ -1,4 +1,4 @@
-"""Explicit representative NSE stock universe configuration."""
+"""Explicit NSE stock universe selected for India PPO research."""
 
 from __future__ import annotations
 
@@ -70,52 +70,29 @@ class IndiaStock:
 
 
 UNIVERSE_SOURCE_METADATA = {
-    "mapping_source": "owner-maintained representative universe",
-    "mapping_status": "explicit local configuration",
+    "mapping_source": "user-selected India PPO universe",
+    "mapping_status": "explicit local configuration; exchange mapping not independently verified",
     "source": "NSE symbol names and sectors require independent verification",
     "live_verification_status": "not performed",
-    "mapping_version": "1.1",
+    "mapping_version": "1.2",
 }
 
+INDIA_PPO_SYMBOLS: tuple[str, ...] = (
+    "RELIANCE.NS",
+    "TCS.NS",
+    "INFY.NS",
+    "HDFCBANK.NS",
+    "ICICIBANK.NS",
+    "SBIN.NS",
+)
 
 INDIA_STOCK_UNIVERSE: tuple[IndiaStock, ...] = (
+    IndiaStock("Reliance Industries", "RELIANCE.NS", "Energy"),
+    IndiaStock("Tata Consultancy Services", "TCS.NS", "IT"),
+    IndiaStock("Infosys", "INFY.NS", "IT"),
     IndiaStock("HDFC Bank", "HDFCBANK.NS", "Banking"),
     IndiaStock("ICICI Bank", "ICICIBANK.NS", "Banking"),
     IndiaStock("State Bank of India", "SBIN.NS", "Banking"),
-    IndiaStock("Tata Consultancy Services", "TCS.NS", "IT"),
-    IndiaStock("Infosys", "INFY.NS", "IT"),
-    IndiaStock("HCL Technologies", "HCLTECH.NS", "IT"),
-    IndiaStock("Reliance Industries", "RELIANCE.NS", "Energy"),
-    IndiaStock("Oil and Natural Gas Corporation", "ONGC.NS", "Energy"),
-    IndiaStock("NTPC", "NTPC.NS", "Energy"),
-    IndiaStock("Sun Pharmaceutical Industries", "SUNPHARMA.NS", "Pharma"),
-    IndiaStock("Dr. Reddy's Laboratories", "DRREDDY.NS", "Pharma"),
-    IndiaStock("Cipla", "CIPLA.NS", "Pharma"),
-    IndiaStock("Maruti Suzuki India", "MARUTI.NS", "Automobile"),
-    IndiaStock("Mahindra and Mahindra", "M&M.NS", "Automobile"),
-    IndiaStock(
-        "Tata Motors Passenger Vehicles Limited",
-        "TMPV.NS",
-        "Automobile",
-        listing_status="listing-date-not-verified",
-        historical_scope="separate post-demerger security; no inherited Tata Motors history",
-    ),
-    IndiaStock(
-        "Tata Motors Limited (Commercial Vehicles)",
-        "TMCV.NS",
-        "Automobile",
-        listing_status="listing-date-not-verified",
-        historical_scope="separate post-demerger security; no inherited Tata Motors history",
-    ),
-    IndiaStock("Hindustan Unilever", "HINDUNILVR.NS", "FMCG"),
-    IndiaStock("ITC", "ITC.NS", "FMCG"),
-    IndiaStock("Nestle India", "NESTLEIND.NS", "FMCG"),
-    IndiaStock("Tata Steel", "TATASTEEL.NS", "Metals"),
-    IndiaStock("Hindalco Industries", "HINDALCO.NS", "Metals"),
-    IndiaStock("JSW Steel", "JSWSTEEL.NS", "Metals"),
-    IndiaStock("Larsen and Toubro", "LT.NS", "Infrastructure"),
-    IndiaStock("UltraTech Cement", "ULTRACEMCO.NS", "Infrastructure"),
-    IndiaStock("DLF", "DLF.NS", "Infrastructure"),
 )
 
 

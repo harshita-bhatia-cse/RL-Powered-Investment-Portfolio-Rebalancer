@@ -8,30 +8,37 @@ from src.data.india_market_feed import (
     update_indian_market_feed,
 )
 from src.data.india_market_provider import download_india_etf_data
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
 
 
 class IndiaMarketFeedUniverseTests(unittest.TestCase):
-    def test_default_two_stock_feed_is_preserved(self):
+    def test_default_feed_uses_selected_six_stock_universe(self):
+        with patch.dict(os.environ, {}, clear=True):
+            symbols = _symbols_from_environment()
+        self.assertEqual(
+            tuple(symbol.symbol for symbol in symbols),
+            INDIA_PPO_SYMBOLS,
+        )
+
+    def test_explicit_feed_symbols_are_preserved(self):
         with patch.dict(os.environ, {
             "INDIA_USE_STOCK_UNIVERSE": "false",
             "INDIA_DATA_SYMBOLS": "RELIANCE.NS,TCS.NS",
-        }, clear=False):
+        }, clear=True):
             symbols = _symbols_from_environment()
         self.assertEqual(
             tuple(symbol.symbol for symbol in symbols),
             ("RELIANCE.NS", "TCS.NS"),
         )
 
-    def test_stock_universe_automobile_feed_has_new_securities_only(self):
+    def test_stock_universe_sector_filter_uses_selected_banks(self):
         with patch.dict(os.environ, {
             "INDIA_USE_STOCK_UNIVERSE": "true",
-            "INDIA_STOCK_UNIVERSE_SECTOR": "Automobile",
-        }, clear=False):
+            "INDIA_STOCK_UNIVERSE_SECTOR": "Banking",
+        }, clear=True):
             symbols = _symbols_from_environment()
         values = tuple(symbol.symbol for symbol in symbols)
-        self.assertIn("TMPV.NS", values)
-        self.assertIn("TMCV.NS", values)
-        self.assertNotIn("TATAMOTORS.NS", values)
+        self.assertEqual(values, ("HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS"))
 
     def test_backfill_requires_full_configured_range_for_every_symbol(self):
         with patch(

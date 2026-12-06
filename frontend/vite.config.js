@@ -2,6 +2,9 @@ import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 
 export default defineConfig({
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+  },
   server: { proxy: {
     '/api': 'http://127.0.0.1:8501',
     '/portfolio': 'http://127.0.0.1:8501',

@@ -1,4 +1,4 @@
-"""Separate Gymnasium environment for validated Indian daily ETF data."""
+"""Separate Gymnasium environment for the selected Indian daily stock universe."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from src.data.india_daily_preprocessing import (
     IndiaDailyDataset,
     IndiaFeatureScaler,
 )
+from src.data.india_stock_universe import INDIA_PPO_SYMBOLS
 from src.rl.environment.portfolio_env import project_to_simplex
 
 
@@ -41,6 +42,11 @@ class IndiaDailyPortfolioEnv(gym.Env[np.ndarray, np.ndarray]):
         random_start: bool = False,
     ) -> None:
         super().__init__()
+        if tuple(dataset.symbols) != INDIA_PPO_SYMBOLS:
+            raise ValueError(
+                "India portfolio environment requires the configured six-stock "
+                "universe: " + ", ".join(INDIA_PPO_SYMBOLS)
+            )
         if partition not in ("train", "validation", "test"):
             raise ValueError("partition must be train, validation or test")
         if not isinstance(random_start, bool):
@@ -60,6 +66,13 @@ class IndiaDailyPortfolioEnv(gym.Env[np.ndarray, np.ndarray]):
 
         self.dataset = dataset
         self.partition = partition
+        self.synthetic_data = (
+            dataset.manifest.get("synthetic_data") is True
+            and dataset.manifest.get("data_source") == "synthetic_generator"
+        )
+        self.source_type = (
+            "india_synthetic" if self.synthetic_data else "india_historical_csv"
+        )
         self.initial_capital = float(initial_capital)
         self.transaction_cost_rate = float(transaction_cost_rate)
         self.slippage_rate = float(slippage_bps) / 10_000.0
@@ -119,13 +132,18 @@ class IndiaDailyPortfolioEnv(gym.Env[np.ndarray, np.ndarray]):
             dtype=np.float32,
         )
         self.metadata = {
-            "source_type": "india_historical_csv",
-            "synthetic": False,
+            "source_type": self.source_type,
+            "synthetic": self.synthetic_data,
             "assets": dataset.symbols,
             "partition": partition,
             "corporate_action_limitation": (
-                "Corporate-action completeness is not established. "
-                "Only use adjusted close if its methodology is approved."
+                "Synthetic generator assumes no corporate actions; prices are "
+                "not actual NSE market data."
+                if self.synthetic_data
+                else (
+                    "Corporate-action completeness is not established. "
+                    "Only use adjusted close if its methodology is approved."
+                )
             ),
             "adjustment_methodology": dataset.manifest.get(
                 "adjustment_methodology", "unknown"
@@ -261,6 +279,42 @@ class IndiaDailyPortfolioEnv(gym.Env[np.ndarray, np.ndarray]):
 
         fees = sell_fees + buy_fee_cost
         slippage = sell_slippage + buy_slippage
+        transactions = []
+        for index, symbol in enumerate(self.dataset.symbols):
+            if sell_shares[index] > 0.0:
+                gross_value = float(sell_shares[index] * open_prices[index])
+                transaction_slippage = gross_value * self.slippage_rate
+                transaction_fee = (
+                    gross_value - transaction_slippage
+                ) * self.transaction_cost_rate
+                transactions.append({
+                    "symbol": symbol,
+                    "side": "SELL",
+                    "quantity": float(sell_shares[index]),
+                    "execution_price": float(
+                        open_prices[index] * (1.0 - self.slippage_rate)
+                    ),
+                    "gross_value": gross_value,
+                    "transaction_fee": transaction_fee,
+                    "slippage_cost": transaction_slippage,
+                })
+            if buy_shares[index] > 0.0:
+                gross_value = float(buy_shares[index] * open_prices[index])
+                transaction_slippage = gross_value * self.slippage_rate
+                transaction_fee = (
+                    gross_value + transaction_slippage
+                ) * self.transaction_cost_rate
+                transactions.append({
+                    "symbol": symbol,
+                    "side": "BUY",
+                    "quantity": float(buy_shares[index]),
+                    "execution_price": float(
+                        open_prices[index] * (1.0 + self.slippage_rate)
+                    ),
+                    "gross_value": gross_value,
+                    "transaction_fee": transaction_fee,
+                    "slippage_cost": transaction_slippage,
+                })
         self._nav = float(
             np.sum(self._holdings * close_prices) + self._cash
         )
@@ -294,36 +348,22 @@ class IndiaDailyPortfolioEnv(gym.Env[np.ndarray, np.ndarray]):
             "turnover": turnover,
             "nav": self._nav,
             "episode_terminated": self._done,
+            "transactions": transactions,
         })
         return observation, reward, self._done, False, info
 
     def _constrain_target(self, target: np.ndarray) -> np.ndarray:
         asset_weights = np.minimum(target[:-1], self.max_asset_weight)
-        excess = target[:-1].sum() - asset_weights.sum()
-        eligible = asset_weights < self.max_asset_weight
-        while excess > 1e-12 and eligible.any():
-            capacity = self.max_asset_weight - asset_weights
-            capacity[~eligible] = 0.0
-            total_capacity = capacity.sum()
-            if total_capacity <= 0:
-                break
-            addition = np.minimum(capacity, excess * capacity / total_capacity)
-            asset_weights += addition
-            redistributed = addition.sum()
-            excess -= redistributed
-            eligible = asset_weights < self.max_asset_weight - 1e-12
-            if redistributed <= 1e-12:
-                break
-        cash = max(
-            self.min_cash_weight,
-            1.0 - float(asset_weights.sum()),
-        )
+        maximum_asset_allocation = 1.0 - self.min_cash_weight
+        asset_total = float(asset_weights.sum())
+        if asset_total > maximum_asset_allocation and asset_total > 0:
+            asset_weights *= maximum_asset_allocation / asset_total
+        cash = 1.0 - float(asset_weights.sum())
         result = np.append(asset_weights, cash)
-        total = float(result.sum())
-        if total != 1.0:
-            result /= total
         if not np.isfinite(result).all() or np.any(result < -1e-12):
             raise RuntimeError("target weight projection produced invalid weights")
+        if result[-1] + 1e-12 < self.min_cash_weight:
+            raise RuntimeError("portfolio allocation violated the minimum cash reserve")
         return result.astype(np.float64)
 
     def _weights_at_close(self, close_prices: np.ndarray) -> np.ndarray:
@@ -369,12 +409,21 @@ class IndiaDailyPortfolioEnv(gym.Env[np.ndarray, np.ndarray]):
     def _state_info(self, date: pd.Timestamp) -> dict:
         close_prices = self.dataset.close_prices.loc[date].to_numpy(dtype=np.float64)
         weights = self._weights_at_close(close_prices)
+        holdings = {
+            symbol: float(self._holdings[index])
+            for index, symbol in enumerate(self.dataset.symbols)
+        }
         return {
-            "source_type": "india_historical_csv",
-            "synthetic": False,
+            "source_type": self.source_type,
+            "synthetic": self.synthetic_data,
             "date": date.strftime("%Y-%m-%d"),
             "nav": self._nav,
             "cash": self._cash,
+            "holdings": holdings,
+            "stock_prices": {
+                symbol: float(close_prices[index])
+                for index, symbol in enumerate(self.dataset.symbols)
+            },
             "weights": self._weights_by_name(weights),
             "drawdown": self._nav / self._peak_nav - 1.0,
             "corporate_action_limitation": self.metadata[
