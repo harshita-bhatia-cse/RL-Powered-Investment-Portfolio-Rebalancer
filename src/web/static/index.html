@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/india.css?v=1">
   <link rel="stylesheet" href="/static/dashboard-theme.css?v=2">
   <link rel="stylesheet" href="/static/workspace.css?v=1">
-  <link rel="stylesheet" href="/static/terminal.css?v=1">
+  <link rel="stylesheet" href="/static/terminal.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -42,6 +42,7 @@
     </section>
     <section id="analysis" class="view">
       <div class="section-title"><div><p class="eyebrow">Historical analytics</p><h1>Portfolio analysis</h1><p>Use locally stored historical prices. No live orders are created.</p></div><button id="export-portfolio" class="secondary-button" type="button" disabled>Export loaded metrics</button></div>
+      <article class="panel statement-prototype" aria-labelledby="statement-title"><div class="statement-header"><div><p class="eyebrow">EARLY PROTOTYPE</p><h2 id="statement-title">Portfolio statement</h2><p>Select an image or PDF, then enter the holdings and allocation percentages below.</p></div><span class="prototype-badge">Manual review</span></div><form id="statement-form"><label class="statement-picker" for="statement-file"><strong>Choose a portfolio statement</strong><span>PDF, PNG, JPEG or WebP · maximum 10 MB</span><input id="statement-file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required></label><div class="statement-actions"><button class="secondary-button" type="submit">Review selected file</button><button id="statement-clear" class="text-button" type="button">Clear</button></div></form><p id="statement-message" class="form-message" role="status">Files stay in this browser and are not saved or uploaded.</p><div id="statement-result" class="statement-result" hidden><strong id="statement-name"></strong><p>Automatic extraction and RL recommendations are not available yet. Enter and review your symbols and target weights in Portfolio inputs.</p><button id="statement-edit" class="primary-button" type="button">Enter holdings below</button><img id="statement-preview" alt="Selected portfolio statement preview" hidden></div></article>
       <div class="analysis-layout"><article class="panel input-panel"><h2>Portfolio inputs</h2><form id="allocation-form"><div id="allocation-rows" class="allocation-rows"></div><button id="add-asset" class="text-button" type="button">+ Add asset</button><div class="form-grid"><label>Start date<input id="analysis-start" type="date" value="2023-01-01"></label><label>End date<input id="analysis-end" type="date" value="2024-01-01"></label><label>Initial investment<input id="analysis-capital" type="number" min="1" value="100000"></label></div><button class="primary-button wide" type="submit">Load portfolio analytics</button></form><p id="form-message" class="form-message" role="status"></p></article><article class="panel"><div class="panel-header"><div><h2>Performance summary</h2><p>Values are calculated by the existing backend.</p></div></div><div id="performance-metrics" class="metric-grid small-metrics"><article><p>Current value</p><strong>--</strong></article><article><p>Total return</p><strong>--</strong></article><article><p>Annualized return</p><strong>--</strong></article></div><div id="analysis-chart" class="line-chart"><div class="chart-empty">Load local historical data to view the portfolio value series.</div></div></article></div>
       <article class="panel table-panel"><div class="panel-header"><div><h2>Asset performance</h2><p>Sortable metrics returned by the analytics API.</p></div></div><div class="table-wrap"><table id="asset-table"><thead><tr><th data-sort="asset">Asset</th><th data-sort="weight">Weight</th><th data-sort="total_return">Total return</th><th data-sort="annualized_volatility">Volatility</th></tr></thead><tbody><tr><td colspan="4" class="empty-cell">No asset analytics loaded.</td></tr></tbody></table></div></article>
     </section>
@@ -64,6 +65,6 @@
   </main>
   <div id="chart-tooltip" class="chart-tooltip" hidden></div>
   <script src="/static/react/navigation.js?v=2"></script>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

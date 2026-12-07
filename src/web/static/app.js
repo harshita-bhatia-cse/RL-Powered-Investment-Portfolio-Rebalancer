@@ -8,6 +8,56 @@ const sampleAssets = [
 let portfolioState = { values: [], risk: null, assets: [], period: 'ALL', sort: { key: 'asset', ascending: true } };
 let selectedPpoRunId = null;
 const CSV_ANALYSIS_MAX_MB = 25;
+let statementPreviewUrl = null;
+const statementForm = $('#statement-form');
+const statementFile = $('#statement-file');
+const statementMessage = $('#statement-message');
+const statementResult = $('#statement-result');
+const statementPreview = $('#statement-preview');
+
+function clearStatementPreview() {
+  if (statementPreviewUrl) URL.revokeObjectURL(statementPreviewUrl);
+  statementPreviewUrl = null;
+  statementPreview.removeAttribute('src');
+  statementPreview.hidden = true;
+  statementResult.hidden = true;
+}
+
+statementFile.addEventListener('change', () => {
+  clearStatementPreview();
+  statementMessage.className = 'form-message';
+  statementMessage.textContent = 'Review the selected file before entering your holdings.';
+});
+statementForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  clearStatementPreview();
+  const file = statementFile.files[0];
+  const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+  if (!file || !allowed.includes(file.type) || file.size > 10 * 1024 * 1024) {
+    statementMessage.className = 'form-message error';
+    statementMessage.textContent = 'Choose a PDF, PNG, JPEG or WebP file no larger than 10 MB.';
+    return;
+  }
+  $('#statement-name').textContent = file.name;
+  if (file.type.startsWith('image/')) {
+    statementPreviewUrl = URL.createObjectURL(file);
+    statementPreview.src = statementPreviewUrl;
+    statementPreview.hidden = false;
+  }
+  statementResult.hidden = false;
+  statementMessage.className = 'form-message';
+  statementMessage.textContent = 'File selected locally. No data has been extracted or sent to the server.';
+});
+$('#statement-clear').addEventListener('click', () => {
+  statementForm.reset();
+  clearStatementPreview();
+  statementMessage.className = 'form-message';
+  statementMessage.textContent = 'Files stay in this browser and are not saved or uploaded.';
+});
+$('#statement-edit').addEventListener('click', () => {
+  $('#allocation-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('#allocation-rows [data-ticker]')?.focus();
+});
 $('#csv-analysis-message').textContent = `Any CSV up to ${CSV_ANALYSIS_MAX_MB} MB can be inspected. A date column plus Close, Adjusted Close, Price, or Value enables a price chart.`;
 
 const money = (value) => Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }) : '--';
