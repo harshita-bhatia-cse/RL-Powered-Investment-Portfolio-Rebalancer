@@ -1,6 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
-const colors = ['#31d78a', '#4d95ff', '#a275f7', '#e7b857', '#ef7474', '#57cbd1'];
+const colors = ['#81b5ff', '#ad93ff', '#65d7cc', '#f0c679', '#f187a7', '#78c7ff'];
 const sampleAssets = [
   { ticker: 'SPY', weight: 35 }, { ticker: 'QQQ', weight: 25 },
   { ticker: 'TLT', weight: 20 }, { ticker: 'GLD', weight: 20 },
@@ -27,6 +27,20 @@ $$('#navigation button').forEach((button) => button.addEventListener('click', ()
 }));
 showView(location.hash.slice(1) || 'overview');
 
+$('#sidebar-toggle').addEventListener('click', (event) => {
+  const collapsed = document.body.classList.toggle('sidebar-collapsed');
+  event.currentTarget.setAttribute('aria-expanded', String(!collapsed));
+  event.currentTarget.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  event.currentTarget.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+});
+
+$$('[data-shortcut]').forEach((button) => button.addEventListener('click', () => {
+  const view = button.dataset.shortcut;
+  showView(view);
+  if (view === 'india') loadIndiaData();
+  document.getElementById(view)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}));
+
 $$('[data-tabs] button').forEach((button) => button.addEventListener('click', () => {
   const tab = button.dataset.tab;
   $$('[data-tabs] button').forEach((item) => item.classList.toggle('active', item === button));
@@ -38,15 +52,6 @@ async function request(url, options) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || 'The requested data is unavailable.');
   return data;
-}
-
-async function refreshStorage() {
-  try {
-    const stats = await request('/api/dashboard/stats');
-    $('#storage-json').textContent = JSON.stringify(stats, null, 2);
-  } catch (error) {
-    $('#storage-json').textContent = `Storage statistics unavailable: ${error.message}`;
-  }
 }
 
 function detectCsvDelimiter(text) {
@@ -151,7 +156,11 @@ function renderAllocation() {
   });
   $('#allocation-chart').style.background = segments.length ? `conic-gradient(${segments.join(',')})` : '#21372a';
   $('#allocation-total').textContent = `${total.toFixed(0)}%`;
-  $('#allocation-legend').innerHTML = assets.length ? assets.map((asset, index) => `<div class="legend-row"><span><i class="legend-dot" style="background:${colors[index % colors.length]}"></i>${escapeHtml(asset.ticker)}</span><b>${asset.weight.toFixed(1)}%</b></div>`).join('') : '<span class="empty-inline">No target weights entered.</span>';
+  $('#allocation-legend').innerHTML = assets.length ? assets.map((asset, index) => `<button type="button" class="legend-row" data-allocation-index="${index}" aria-label="Edit allocation for ${escapeHtml(asset.ticker)}"><span><i class="legend-dot" style="background:${colors[index % colors.length]}"></i>${escapeHtml(asset.ticker)}</span><b>${asset.weight.toFixed(1)}%</b></button>`).join('') : '<span class="empty-inline">No target weights entered.</span>';
+  $$('#allocation-legend [data-allocation-index]').forEach((button) => button.addEventListener('click', () => {
+    showView('analysis');
+    $$('.allocation-row').filter((row) => row.querySelector('[data-ticker]').value.trim())[Number(button.dataset.allocationIndex)]?.querySelector('[data-weight]')?.focus();
+  }));
 }
 
 function addAsset(asset = { ticker: '', weight: '' }) {
@@ -209,6 +218,14 @@ function drawChart(containerSelector, values) {
   const ticks = [0, .5, 1].map((ratio) => { const y = pad.top + ratio * (height - pad.top - pad.bottom); const value = max - ratio * range; return `<g><line x1="${pad.left}" x2="${width - pad.right}" y1="${y}" y2="${y}" stroke="#20352a" stroke-width="1"/><text x="4" y="${y + 4}" fill="#92a397" font-size="10">${money(value)}</text></g>`; }).join('');
   container.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Portfolio value over time"><defs><linearGradient id="portfolioFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#31d78a" stop-opacity=".26"/><stop offset="100%" stop-color="#31d78a" stop-opacity="0"/></linearGradient></defs>${ticks}<polygon points="${area}" fill="url(#portfolioFill)"/><polyline points="${polyline}" fill="none" stroke="#31d78a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><line id="chart-guide" x1="0" x2="0" y1="${pad.top}" y2="${height - pad.bottom}" stroke="#8ddfb0" opacity="0"/></svg>`;
   const svg = container.querySelector('svg'); const guide = svg.querySelector('#chart-guide'); const tooltip = $('#chart-tooltip');
+  if (containerSelector === '#performance-chart' || containerSelector === '#analysis-chart') {
+    const controls = document.createElement('div');
+    controls.className = 'chart-zoom-controls';
+    controls.innerHTML = '<button type="button" data-zoom="in" aria-label="Zoom in on recent chart data">Zoom in</button><button type="button" data-zoom="reset">Reset zoom</button>';
+    controls.querySelector('[data-zoom="in"]').addEventListener('click', () => drawChart(containerSelector, data.slice(-Math.max(2, Math.ceil(data.length / 2)))));
+    controls.querySelector('[data-zoom="reset"]').addEventListener('click', () => drawChart(containerSelector, portfolioState.values));
+    container.append(controls);
+  }
   svg.addEventListener('mousemove', (event) => { const box = svg.getBoundingClientRect(); const x = (event.clientX - box.left) * width / box.width; const index = Math.max(0, Math.min(data.length - 1, Math.round((x - pad.left) / (width - pad.left - pad.right) * (data.length - 1)))); const selected = points[index]; guide.setAttribute('x1', selected.x); guide.setAttribute('x2', selected.x); guide.setAttribute('opacity', '1'); tooltip.hidden = false; tooltip.style.left = `${event.clientX + 12}px`; tooltip.style.top = `${event.clientY + 12}px`; tooltip.innerHTML = `${escapeHtml(data[index].date)}<strong>${money(data[index].value)}</strong>`; });
   svg.addEventListener('mouseleave', () => { guide.setAttribute('opacity', '0'); tooltip.hidden = true; });
 }
@@ -510,7 +527,7 @@ $('#synthetic-form').addEventListener('submit', async (event) => { event.prevent
 
 async function refreshDashboard() {
   $('#api-status').textContent = 'Refreshing'; $('#api-status').classList.remove('online');
-  try { await refreshStorage(); const status = await request('/api/status'); $('#api-status').textContent = `API online - ${status.mode}`; $('#api-status').classList.add('online'); } catch (error) { $('#api-status').textContent = 'API unavailable'; }
+  try { const status = await request('/api/status'); $('#api-status').textContent = `API online - ${status.mode}`; $('#api-status').classList.add('online'); } catch (error) { $('#api-status').textContent = 'API unavailable'; }
   await loadIndiaData();
 }
-$('#refresh-dashboard').addEventListener('click', refreshDashboard); $('#refresh-storage').addEventListener('click', refreshStorage); refreshDashboard();
+$('#refresh-dashboard').addEventListener('click', refreshDashboard); refreshDashboard();
